@@ -1,36 +1,109 @@
 package de.hnu.data;
 
 import java.math.BigDecimal;
-import java.util.Date;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
+import jakarta.persistence.CascadeType;
+import jakarta.persistence.Column;
+import jakarta.persistence.Entity;
+import jakarta.persistence.GeneratedValue;
+import jakarta.persistence.Id;
+import jakarta.persistence.JoinColumn;
+import jakarta.persistence.ManyToOne;
+import jakarta.persistence.OneToMany;
+import jakarta.persistence.Table;
 
 /* Represents a rental contract in the system. 
-+------------------------------------------------------+
-|                    RentalContract                    |
-+------------------------------------------------------+
-| - contractId: Long                                   |
-| - startDate: Date                                    |
-| - endDate: DateTime                                  |
-| - assignedCar: Car                                   |
-| - isSharingAgreed: boolean                           |
-| - isNavigationIncluded: boolean                      |
-| - totalCost: BigDecimal                              |
-| - payment: Payment                                   |
-| - isActive: boolean                                  |
-+------------------------------------------------------+
-| + validateInsurance(): boolean                       |
-| + extendContract(days: int): void                    |
-| + terminate(): void                                  |
-+------------------------------------------------------+
+* +------------------------------------------------------+
+ * |                  RentalContract                      |
+ * +------------------------------------------------------+
+ * | - contractId: Long                                   |
+ * | - createdDateTime: LocalDateTime                     |
+ * | - totalAmount: BigDecimal                            |
+ * | - startDate: LocalDateTime                           |
+ * | - endDate: LocalDateTime                             |
+ * | - actualReturnDate: LocalDateTime                    |
+ * | - insuranceEnabled: boolean                          |
+ * | - isTerminated: boolean                              |
+ * |                                                      |
+ * | -- RELATIONSHIPS --                                  |
+ * | - driver: Driver                                     |
+ * | - car: Car                                           |
+ * | - payment: Payment                                   |
+ * |                                                      |
+ * | -- SHARING LOGIC --                                  |
+ * | - isSharingAgreed: boolean                           |
+ * +------------------------------------------------------+
+ * | + calculateTotal(): BigDecimal                       |
+ * | + validateInsurance(): boolean                       |
+ * | + enableSharing(): void                              |
+ * | + disableSharing(): void                             |
+ * | + extendRental(days): void                           |
+ * | + terminate(): void                                  |         
+ * +------------------------------------------------------+
 */
+@Entity
+@Table(name = "RENTAL_CONTRACT")
 public class RentalContract {
+    @Id
+    @GeneratedValue
     private Long contractId;
-    private Date startDate;
-    private Date endDate;
-    private Car assignedCar;
+    @Column(nullable = false, updatable = false, columnDefinition = " TIMESTAMP DEFAULT CURRENT_TIMESTAMP", comment = "Timestamp when the contract was created")
+    private LocalDateTime createdDateTime = LocalDateTime.now();
+    @Column(nullable = false, updatable = false, comment = "Start date of the rental period")
+    private LocalDateTime startDate;
+    @Column(nullable = false, comment = "End date of the rental period")
+    private LocalDateTime endDate;
+    @Column(comment = "Actual return date of the vehicle")
+    private LocalDateTime actualReturnDate;
+    @Column(nullable = false, precision = 10, scale = 2, comment = "Total amount for the rental contract")
+    private BigDecimal totalAmount;
+    @Column(nullable = false, columnDefinition = " BOOLEAN DEFAULT FALSE", comment = "Indicates if the contract is terminated")
+    private boolean isTerminated;
+    @Column(nullable = false, columnDefinition = " BOOLEAN DEFAULT FALSE", comment = "Indicates if sharing is agreed upon")
     private boolean isSharingAgreed;
-    private BigDecimal totalCost;
-    private Payment payment;
-    private boolean isActive;
+    @Column(nullable = false, columnDefinition = " BOOLEAN DEFAULT FALSE", comment = "Indicates if insurance is enabled")
+    private boolean insuranceEnabled = false;
+    
+    // Relationships
+    @ManyToOne(cascade=CascadeType.PERSIST)
+    @JoinColumn(name = "driver_id", nullable = false)
+    @JsonIgnoreProperties("rentalContracts")
+    private Driver driver;
+    @ManyToOne(cascade=CascadeType.PERSIST)
+    @JoinColumn(name = "car_id", nullable = false)
+    @JsonIgnoreProperties("rentalContracts")
+    private Car assignedCar;
+    @OneToMany(mappedBy = "rentalContract", cascade = CascadeType.ALL)
+    private List<Payment> payments = new ArrayList<>();
+
+    public RentalContract() {
+        // Default JAVA Constructor
+    }
+
+    // Business Logic Methods
+
+    public BigDecimal getTotalPaid() {
+        return payments.stream()
+                .filter(p -> p.getStatus() == PaymentStatus.COMPLETED)
+                .map(Payment::getAmount)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    public BigDecimal getBalance() {
+        return totalAmount.subtract(getTotalPaid());
+    }
+
+    // Getters and Setters
+
+    public void addPayment(Payment payment) {
+        payments.add(payment);
+        payment.setRentalContract(this);
+    }
 
     public Long getContractId() {
         return contractId;
@@ -40,28 +113,52 @@ public class RentalContract {
         this.contractId = contractId;
     }
 
-    public Date getStartDate() {
+    public LocalDateTime getCreatedDateTime() {
+        return createdDateTime;
+    }
+
+    public void setCreatedDateTime(LocalDateTime createdDateTime) {
+        this.createdDateTime = createdDateTime;
+    }
+
+    public LocalDateTime getStartDate() {
         return startDate;
     }
 
-    public void setStartDate(Date startDate) {
+    public void setStartDate(LocalDateTime startDate) {
         this.startDate = startDate;
     }
 
-    public Date getEndDate() {
+    public LocalDateTime getEndDate() {
         return endDate;
     }
 
-    public void setEndDate(Date endDate) {
+    public void setEndDate(LocalDateTime endDate) {
         this.endDate = endDate;
     }
 
-    public Car getAssignedCar() {
-        return assignedCar;
+    public LocalDateTime getActualReturnDate() {
+        return actualReturnDate;
     }
 
-    public void setAssignedCar(Car assignedCar) {
-        this.assignedCar = assignedCar;
+    public void setActualReturnDate(LocalDateTime actualReturnDate) {
+        this.actualReturnDate = actualReturnDate;
+    }
+
+    public BigDecimal getTotalAmount() {
+        return totalAmount;
+    }
+
+    public void setTotalAmount(BigDecimal totalAmount) {
+        this.totalAmount = totalAmount;
+    }
+
+    public boolean isTerminated() {
+        return isTerminated;
+    }
+
+    public void setTerminated(boolean isTerminated) {
+        this.isTerminated = isTerminated;
     }
 
     public boolean isSharingAgreed() {
@@ -72,47 +169,37 @@ public class RentalContract {
         this.isSharingAgreed = isSharingAgreed;
     }
 
-    public BigDecimal getTotalCost() {
-        return totalCost;
+    public boolean isInsuranceEnabled() {
+        return insuranceEnabled;
     }
 
-    public void setTotalCost(BigDecimal totalCost) {
-        this.totalCost = totalCost;
+    public void setInsuranceEnabled(boolean insuranceEnabled) {
+        this.insuranceEnabled = insuranceEnabled;
     }
 
-    public Payment getPayment() {
-        return payment;
+    public Driver getDriver() {
+        return driver;
     }
 
-    public void setPayment(Payment payment) {
-        this.payment = payment;
+    public void setDriver(Driver driver) {
+        this.driver = driver;
     }
 
-    public boolean isActive() {
-        return isActive;
+    public Car getAssignedCar() {
+        return assignedCar;
     }
 
-    public void setActive(boolean isActive) {
-        this.isActive = isActive;
+    public void setAssignedCar(Car assignedCar) {
+        this.assignedCar = assignedCar;
     }
 
-    @Override
-    public String toString() {
-        return "RentalContract [contractId=" + contractId + ", startDate=" + startDate + ", endDate=" + endDate
-                + ", assignedCar=" + assignedCar + ", isSharingAgreed=" + isSharingAgreed + ", totalCost=" + totalCost
-                + ", payment=" + payment + ", isActive=" + isActive + "]";
+    public List<Payment> getPayments() {
+        return payments;
     }
 
-    public boolean validateInsurance() {
-        // Implementation here
-        return false;
+    public void setPayments(List<Payment> payments) {
+        this.payments = payments;
     }
 
-    public void extendContract(int days) {
-        // Implementation here
-    }
 
-    public void terminate() {
-        // Implementation here
-    }
 }
