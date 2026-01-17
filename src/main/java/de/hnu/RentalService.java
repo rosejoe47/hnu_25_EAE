@@ -1,5 +1,7 @@
 package de.hnu;
 
+import org.springframework.stereotype.Service;
+
 /*
  * ===================================================================================
  * RENTAL SERVICE
@@ -43,6 +45,7 @@ package de.hnu;
  * ===================================================================================
  */
 
+@Service
 public class RentalService {
 
 }

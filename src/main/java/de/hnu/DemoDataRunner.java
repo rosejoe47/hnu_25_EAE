@@ -57,18 +57,14 @@ public class DemoDataRunner implements CommandLineRunner {
         // -----------------------------------------------------------
         System.out.println("\n[2] Registering Users...");
 
-        // Passenger p1 = new Passenger();
-        // p1.setName("Alice (The Passenger)");
-        // p1.setPhoneNumber("555-0101");
-        // userService.registerPassenger(p1);
-        // System.out.println(" -> Registered Passenger: " + p1.getName());
+        User u1 = userService.registerPassenger("Alice (The User)", "AliceNick", "555-0101","a@b.cc", "alicepass");
+        System.out.println(" -> Registered User: " + u1.getName());
+        
+        Passenger p1 = u1.getPassengerProfile();
+        System.out.println(" -> Registered Passenger: " + p1.getNickName());
 
-        // Driver d1 = new Driver();
-        // d1.setName("Bob (The Driver)");
-        // d1.setLicenseNumber("LIC-9999");
-        // d1.setStatus(DriverStatus.OFFLINE);
-        // userService.registerDriver(d1);
-        // System.out.println(" -> Registered Driver: " + d1.getName());
+        Driver d1 = userService.registerDriver(u1.getId(), "2345678909999", null).getDriverProfile();
+        System.out.println(" -> Registered Driver: " + d1.getNickName() + ", License: " + d1.getDriverLicense());
 
         // -----------------------------------------------------------
         // STEP 2: DRIVER RENTS A CAR (Using Rental Service)
