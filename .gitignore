@@ -1,0 +1,43 @@
+# --- Maven / Java ---
+target/
+*.class
+*.jar
+*.war
+*.ear
+*.log
+
+# Maven wrapper (optional: comment out if you want to commit the wrapper)
+!.mvn/wrapper/maven-wrapper.jar
+
+# Eclipse / IntelliJ IDEA (files often created if you switch IDEs)
+.classpath
+.project
+.settings/
+.idea/
+*.iml
+
+# --- VS Code ---
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+
+# Local History for Visual Studio Code (extension)
+.history/
+
+# --- Docker ---
+# Ignore local override files typically used for local dev configurations
+docker-compose.override.yml
+
+# Ignore local data volumes if you map them into the project directory
+# (Example: assuming you map a database to ./data locally)
+postgres-data/
+mysql-data/
+mongo-data/
+/data/
+
+# --- Operating System Files ---
+.DS_Store
+Thumbs.db
