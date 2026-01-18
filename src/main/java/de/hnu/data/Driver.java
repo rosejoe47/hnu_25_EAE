@@ -1,10 +1,17 @@
 package de.hnu.data;
 
+import java.util.List;
+
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
+import jakarta.persistence.CascadeType;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
+import jakarta.persistence.FetchType;
 import jakarta.persistence.Id;
 import jakarta.persistence.JoinColumn;
 import jakarta.persistence.MapsId;
+import jakarta.persistence.OneToMany;
 import jakarta.persistence.OneToOne;
 
 /*
@@ -27,9 +34,9 @@ import jakarta.persistence.OneToOne;
 public class Driver {
     @Id
     private long userId;
-    @Column(length = 30, nullable = false)
+    @Column(length = 30, nullable = false, columnDefinition = "VARCHAR(30)", comment = "Driver's nickname")
     private String nickName;
-    @Column(length = 50, nullable = false, unique = true)
+    @Column(length = 50, nullable = false, unique = true, columnDefinition = "VARCHAR(50)", comment = "Driver's license number")
     private String driverLicense;
     @Column(nullable = false, columnDefinition = "BOOLEAN DEFAULT FALSE", comment = "Indicates if the driver has been verified")
     private boolean isVerified;
@@ -37,12 +44,13 @@ public class Driver {
     @OneToOne
     @MapsId
     @JoinColumn(name = "USERID") // This creates the actual Foreign Key column in the Driver table
+    @JsonIgnore
     private User user;
 
 
-    // Additional relationships like trips can be added here
-    // @OneToOne(mappedBy = "driver", optional = true)
-    // private List<RentalContract> rentalContracts;
+    // Relationships
+    @OneToMany(mappedBy = "driver", fetch=FetchType.LAZY, cascade=CascadeType.PERSIST)
+    private List<RentalContract> rentalContracts;
 
     public Driver() {
         // Default constructor for JPA

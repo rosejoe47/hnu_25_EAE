@@ -25,6 +25,8 @@ package de.hnu.data;
  * +------------------------------------------------------+
  */
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -56,8 +58,10 @@ public class User {
     private boolean activated;
 
     @OneToOne(mappedBy = "user", optional = false)
+    @JsonIgnoreProperties("user")
     private Driver driverProfile;
     @OneToOne(mappedBy = "user", optional = true)
+    @JsonIgnoreProperties("user")
     private Passenger passengerProfile;
 
     public User() {

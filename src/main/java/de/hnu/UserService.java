@@ -1,17 +1,19 @@
 package de.hnu;
 
-import java.util.Optional;
-
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 
 import de.hnu.data.Driver;
 import de.hnu.data.Passenger;
 import de.hnu.data.User;
+import de.hnu.data.UserRole;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 
@@ -20,11 +22,6 @@ import jakarta.persistence.PersistenceContext;
  * ===================================================================================
  * USER SERVICE
  * ===================================================================================
- * Responsible for managing Passenger and Driver entities.
- *
- * PROPOSED FUNCTIONS LIST:
- * -----------------------------------------------------------------------------------
- *
  * 1. registerPassenger(Passenger passenger)
  * - Check if phone number already exists in DB.
  * - If new, calls entityManager.persist(passenger).
@@ -56,9 +53,23 @@ import jakarta.persistence.PersistenceContext;
  * ===================================================================================
  * From Driver.java:
  * +------------------------------------------------------+
- * | + updateDriverLicense(driverLicense: String): void   |
+ * | + updateDriverLicense(driverLicense: String): Driver |
  * | + verifyDriver(): boolean                            |
  * +------------------------------------------------------+
+ * ===================================================================================
+ * 
+ * USER SERVICE (API)
+ * ===================================================================================
+ * READ OPERATIONS:
+ * 1. GET /user/{id}       - Get base User details.
+ * 2. GET /passenger/{id}  - Get specifically Passenger profile.
+ * 3. GET /driver/{id}     - Get specifically Driver profile.
+ * WRITE OPERATIONS:
+ * 4. POST /passenger/register  - Create a new User (starts as Passenger).
+ * 5. POST /driver/register     - Upgrade an existing User to Driver.
+ * 6. POST /user/login          - Verify credentials (returns true/false).
+ * 7. PUT  /driver/license/{id} - Update a driver's license.
+ * 8. PUT  /driver/verify/{id}  - Trigger verification check for a driver.
  * ===================================================================================
  */
 
@@ -74,8 +85,36 @@ public class UserService {
         return getUserById(id);
     }
 
+   @GetMapping("/passenger/{id}")
+    public Passenger getPassengerById(@PathVariable("id") long id) {
+        Passenger passenger = getUserById(id).getPassengerProfile();
+        if (passenger == null) {
+            throw new IllegalArgumentException("Passenger not found.");
+        }
+        return passenger;
+    }
+
+    @GetMapping("/driver/{id}")
+    public Driver getDriverById(@PathVariable("id") long id) {
+        Driver driver = getUserById(id).getDriverProfile();
+        if (driver == null) {
+            throw new IllegalArgumentException("Driver not found.");
+        }
+        return driver;
+    }
+
     // User registrate as a passenger by default
-    public User registerPassenger(String name, String nickName, String phoneNumber, String email, String password) {
+    /**
+     * 1. Register New User (Default Role: Passenger)
+     * URL: POST /passenger/register
+     */
+    @PostMapping("/passenger/register")
+    public User registerPassenger(
+            @RequestParam String name, 
+            @RequestParam String nickName, 
+            @RequestParam String phoneNumber, 
+            @RequestParam String email, 
+            @RequestParam String password) {
         // Check if phone number already exists
         Long count = em.createQuery("SELECT COUNT(u) FROM User u WHERE u.phoneNumberHash = :phoneHash", Long.class)
                        .setParameter("phoneHash", Integer.toString(phoneNumber.hashCode()))
@@ -97,7 +136,15 @@ public class UserService {
         return newUser;
     }
 
-    public User registerDriver(long userId, String driverLicense, Optional<String> nickName) {
+    /**
+     * 2. Register Driver Profile (Upgrades existing User)
+     * URL: POST /driver/register
+     */
+    @PostMapping("/driver/register")
+    public User registerDriver(
+            @RequestParam long userId, 
+            @RequestParam String driverLicense, 
+            @RequestParam(required = false) String nickName) {
         User user = getUserById(userId);
         if (user == null) {
             throw new IllegalArgumentException("User not found.");
@@ -112,20 +159,28 @@ public class UserService {
         if (count > 0) {
             throw new IllegalArgumentException("Driver license already registered.");
         }
-        if (nickName == null || nickName.isEmpty()) {
-            nickName = Optional.of( user.getPassengerProfile().getNickName() );
-        }
+        String finalNickName = (nickName != null && !nickName.isEmpty()) 
+                ? nickName 
+                : user.getPassengerProfile().getNickName();
         Driver newDriver = new Driver();
-        newDriver.setNickName(nickName.get());
+        newDriver.setNickName(finalNickName);
         newDriver.setDriverLicense(driverLicense);
         newDriver.setUser(user);
+        
         user.setDriverProfile(newDriver);
         em.persist(newDriver);
         em.merge(user);
         return user;
     }
 
-    public boolean verifyUserLogin(String phoneNumber, String password) {
+    /**
+     * 3. Verify Login
+     * URL: POST /user/login
+     */
+    @PostMapping("/user/login")
+    public boolean verifyUserLogin(
+            @RequestParam String phoneNumber, 
+            @RequestParam String password) {
         // Simulate phoneNumber and password verification
         if (phoneNumber == null || password == null) {
             return false;
@@ -137,23 +192,14 @@ public class UserService {
                 user.getPasswordHash() != null && user.getPasswordHash().equals(hashConfidential(password));
     }
 
-    public Passenger getPassengerById(long id) {
-        Passenger passenger = getUserById(id).getPassengerProfile();
-        if (passenger == null) {
-            throw new IllegalArgumentException("Passenger not found.");
-        }
-        return passenger;
-    }
-
-    public Driver getDriverById(long id) {
-        Driver driver = getUserById(id).getDriverProfile();
-        if (driver == null) {
-            throw new IllegalArgumentException("Driver not found.");
-        }
-        return driver;
-    }
-
-    public void updateDriverLicense(long id, String driverLicense) {
+    /**
+     * 4. Update Driver License
+     * URL: PUT /driver/license/{id}
+     */
+    @PutMapping("/driver/license/{id}")
+    public Driver updateDriverLicense(
+            @PathVariable("id") long id, 
+            @RequestParam String driverLicense) {
         Driver driver = getUserById(id).getDriverProfile();
         // check if driver license already exists
         Long count = em.createQuery("SELECT COUNT(d) FROM Driver d WHERE d.driverLicense = :license", Long.class)
@@ -166,9 +212,15 @@ public class UserService {
         driver.setVerified(false); // Re-verify after updating license
         // update verification status in DB
         em.merge(driver);
+        return driver;
     }
 
-    public boolean verifyDriver(long id) {
+    /**
+     * 5. Verify Driver (Simulated API Check)
+     * URL: PUT /driver/verify/{id}
+     */
+    @PutMapping("/driver/verify/{id}")
+    public boolean verifyDriver(@PathVariable("id") long id) {
         Driver driver = getUserById(id).getDriverProfile();
         if (driver.isVerified()) {
             return true; // Already verified
@@ -178,6 +230,27 @@ public class UserService {
         // update verification status in DB
         em.merge(driver);
         return driver.isVerified();
+    }
+
+    /**
+     * 6. Switch User Role
+     * URL: PUT /user/switchRole/{id}/{role}
+     */
+    @PutMapping("/user/switchRole/{id}/{role}")
+    public User switchUserRole(@PathVariable("id") long id, @PathVariable("role") String role) {
+        User user = getUserById(id);
+        UserRole newRole = role.equalsIgnoreCase("DRIVER") ? UserRole.DRIVER : UserRole.PASSENGER;
+        if (newRole == user.getRole()) {
+            return user; // No change needed
+        } else if (newRole == UserRole.DRIVER) {
+            // Upgrade to Driver
+            if (user.getDriverProfile() == null) {
+                throw new IllegalArgumentException("User must register as a driver first.");
+            }
+        } 
+        user.setRole(newRole);
+        em.merge(user);
+        return user;
     }
 
     private User getUserById(long id) {
