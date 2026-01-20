@@ -1,10 +1,10 @@
-package de.hnu;
+package de.hnu.service;
 
 import java.math.BigDecimal;
 import java.util.List;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -17,23 +17,20 @@ import de.hnu.data.Car;
 import de.hnu.data.CarBrand;
 import de.hnu.data.CarStatus;
 import de.hnu.data.TransmissionType;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
+import de.hnu.repository.CarRepository;
 
 /*
  * ===================================================================================
  * CAR SERVICE
  * ===================================================================================
  * 1. createCarBrand(String name)
- * - Check if brand name already exists in DB.
- * - If new, calls entityManager.persist(brand).
+ * - Check if brand name already exists in DB
  * - Returns the saved CarBrand object.
  *
  * 2. createCar(Long brandId, String modelName, String plateNumber, ...)
  * - Finds the CarBrand by ID.
  * - Checks if license plate already exists.
  * - Creates a new Car entity and links it to the Brand.
- * - Calls entityManager.persist(car).
  *
  * 3. Update Car Details
  * - Update existing car information.
@@ -41,11 +38,10 @@ import jakarta.persistence.PersistenceContext;
  * 4. maintainCar(Long carId, CarStatus status)
  * - Finds the Car by ID.
  * - Updates the status (e.g., AVAILABLE -> MAINTENANCE).
- * - Calls entityManager.merge(car).
  *
  * 5. deleteCar(Long carId)
  * - Finds the Car by ID.
- * - Removes the car from the DB (entityManager.remove).
+ * - Removes the car from the DB.
  * 
  * 6. Update Car Features (Add or Remove)
  * - specific method to manage the list of features.
@@ -60,18 +56,16 @@ import jakarta.persistence.PersistenceContext;
  */
 
 @RestController
-@Transactional
 @Service
 public class CarService {
-
-    @PersistenceContext
-    private EntityManager em;
+    @Autowired
+    private CarRepository carRepository;
 
     // READ OPERATIONS
 
     @GetMapping("/cars")
     public List<Car> getAllCars() {
-        return em.createQuery("SELECT c FROM Car c", Car.class).getResultList();
+        return carRepository.getAllCars();
     }
 
     /**
@@ -79,14 +73,12 @@ public class CarService {
      */
     @GetMapping("/cars/brand/{id}")
     public List<Car> getCarsByBrand(@PathVariable("id") long brandId) {
-        return em.createQuery("SELECT c FROM Car c WHERE c.brand.id = :brandId", Car.class)
-                 .setParameter("brandId", brandId)
-                 .getResultList();
+        return carRepository.getCarsByBrand(brandId);
     }
 
     @GetMapping("/car/{id}")
     public Car getCarById(@PathVariable("id") long id) {
-        Car car = em.find(Car.class, id);
+        Car car = carRepository.getCarById(id);
         if (car == null) {
             throw new IllegalArgumentException("Car not found with ID: " + id);
         }
@@ -101,17 +93,10 @@ public class CarService {
     @PostMapping("/brand/create")
     public CarBrand createCarBrand(@RequestParam String name) {
         // Check if brand already exists to avoid duplicates
-        Long count = em.createQuery("SELECT COUNT(b) FROM CarBrand b WHERE b.name = :name", Long.class)
-                       .setParameter("name", name)
-                       .getSingleResult();
-        
-        if (count > 0) {
+        if (carRepository.getCarCountByName(name) > 0) {
             throw new IllegalArgumentException("Car Brand '" + name + "' already exists.");
         }
-
-        CarBrand newBrand = new CarBrand(name);
-        em.persist(newBrand);
-        return newBrand;
+        return carRepository.createCarBrand(name);
     }
 
     /**
@@ -127,41 +112,37 @@ public class CarService {
             @RequestParam int seatCount,
             @RequestParam BigDecimal pricePerDay) {
 
-        // 1. Validate Brand exists
-        CarBrand brand = em.find(CarBrand.class, brandId);
+        // check if Brand exists
+        CarBrand brand = carRepository.getCarBrandById(brandId);
         if (brand == null) {
             throw new IllegalArgumentException("Car Brand not found with ID: " + brandId);
         }
 
-        // 2. Validate Plate Number is unique
-        Long count = em.createQuery("SELECT COUNT(c) FROM Car c WHERE c.plateNumber = :plate", Long.class)
-                       .setParameter("plate", plateNumber)
-                       .getSingleResult();
-        if (count > 0) {
+        // 2. check Plate Number is unique
+        if (carRepository.getCarCountByPlateNumber(plateNumber) > 0) {
             throw new IllegalArgumentException("License plate '" + plateNumber + "' already exists.");
         }
 
         // 3. Create Car (Using default Transmission/Price for simplicity in this demo)
-        Car newCar = new Car(
-                modelName, 
-                plateNumber, 
-                manufactureYear, 
-                engineCC, 
-                seatCount, 
+        Car newCar = carRepository.createCar(
+                brand,
+                modelName,
+                plateNumber,
+                manufactureYear,
+                engineCC,
+                seatCount,
                 false, // hasNavigation default
                 TransmissionType.AUTOMATIC, // default
                 new BigDecimal("10.00"), // pricePerHour default
-                pricePerDay
-        );
-        newCar.setBrand(brand);
-        em.persist(newCar);
+                pricePerDay);
         return newCar;
     }
 
     /**
      * 3. Update Car Details
      * Update existing car information.
-     * Note: Parameters are optional (required=false), so you can update just one field.
+     * Note: Parameters are optional (required=false), so you can update just one
+     * field.
      */
     @PutMapping("/car/update/{id}")
     public Car updateCar(
@@ -174,18 +155,15 @@ public class CarService {
             @RequestParam(required = false) TransmissionType transmission) {
 
         // 1. Find the existing car
-        Car car = em.find(Car.class, carId);
+        Car car = carRepository.getCarById(carId);
         if (car == null) {
             throw new IllegalArgumentException("Car not found with ID: " + carId);
         }
-        
+
         // 2. Update Plate Number
         if (plateNumber != null && !plateNumber.isEmpty() && !plateNumber.equals(car.getPlateNumber())) {
-             // If the plate is changing, make sure the new one isn't taken by someone else
-            Long count = em.createQuery("SELECT COUNT(c) FROM Car c WHERE c.plateNumber = :plate", Long.class)
-                       .setParameter("plate", plateNumber)
-                       .getSingleResult();
-            if (count > 0) {
+            // If the plate is changing, make sure the new one isn't taken by someone else
+            if (carRepository.getCarCountByPlateNumber(plateNumber) > 0) {
                 throw new IllegalArgumentException("License plate '" + plateNumber + "' already exists.");
             }
             car.setPlateNumber(plateNumber);
@@ -201,7 +179,7 @@ public class CarService {
         }
 
         if (pricePerHour != null) {
-             car.setPricePerHour(pricePerHour);
+            car.setPricePerHour(pricePerHour);
         }
 
         // 4. Update boolean fields
@@ -213,8 +191,8 @@ public class CarService {
         if (transmission != null) {
             car.setTransmission(transmission);
         }
-
-        em.merge(car);
+        // 6. Save changes
+        carRepository.updateCar(car);
         return car;
     }
 
@@ -223,16 +201,16 @@ public class CarService {
      */
     @PutMapping("/car/maintain/{id}")
     public Car maintainCar(@PathVariable("id") long carId, @RequestParam CarStatus newStatus) {
-        Car car = em.find(Car.class, carId);
+        Car car = carRepository.getCarById(carId);
         if (car == null) {
             throw new IllegalArgumentException("Car not found.");
         }
 
         // Update status
         car.setStatus(newStatus);
-        
+
         // Update in DB
-        em.merge(car);
+        carRepository.updateCar(car);
         return car;
     }
 
@@ -241,21 +219,21 @@ public class CarService {
      */
     @DeleteMapping("/car/delete/{id}")
     public String deleteCar(@PathVariable("id") long carId) {
-        Car car = em.find(Car.class, carId);
+        Car car = carRepository.getCarById(carId);
         if (car == null) {
             throw new IllegalArgumentException("Car not found.");
         }
 
         // Remove the car.
-        em.remove(car);
-        
+        carRepository.deleteCar(car);
+
         return "Car with ID " + carId + " and its history were deleted.";
     }
 
     /**
      * 6. Update Car Features (Add or Remove)
      * specific method to manage the list of features.
-     * Usage: 
+     * Usage:
      * - Add: PUT /car/features/1?feature=GPS&action=ADD
      * - Remove: PUT /car/features/1?feature=GPS&action=REMOVE
      */
@@ -265,26 +243,24 @@ public class CarService {
             @RequestParam String feature,
             @RequestParam(defaultValue = "ADD") String action) {
 
-        Car car = em.find(Car.class, carId);
+        Car car = carRepository.getCarById(carId);
         if (car == null) {
             throw new IllegalArgumentException("Car not found with ID: " + carId);
         }
 
-        // Clean the input
         String featureClean = feature.trim();
         if (featureClean.isEmpty()) {
             return car; // Do nothing if empty
         }
 
         if ("REMOVE".equalsIgnoreCase(action)) {
-            // Remove the feature if it exists
-            car.getOtherFeatures().remove(featureClean);
+            carRepository.removeCarFeature(car, featureClean);
         } else {
-            car.addFeature(featureClean);
+            carRepository.addCarFeature(car, featureClean);
         }
 
         // Save changes
-        em.merge(car);
+        carRepository.updateCar(car);
         return car;
     }
 }

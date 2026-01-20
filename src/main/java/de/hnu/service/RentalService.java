@@ -1,4 +1,4 @@
-package de.hnu;
+package de.hnu.service;
 
 import java.math.BigDecimal;
 import java.time.Duration;
@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -24,23 +25,21 @@ import de.hnu.data.PaymentMethod;
 import de.hnu.data.PaymentStatus;
 import de.hnu.data.PaymentType;
 import de.hnu.data.RentalContract;
-import jakarta.persistence.EntityManager;
-import jakarta.persistence.PersistenceContext;
-import jakarta.persistence.TypedQuery;
+import de.hnu.repository.CarRepository;
+import de.hnu.repository.RentalContractRepository;
+import de.hnu.repository.UserRepository;
 
 /*
  * ===================================================================================
  * RENTAL SERVICE
  * ===================================================================================
  * 1. findAvailableCars(LocalDateTime start, LocalDateTime end, Long brandId)
- * - Query database for Cars that do NOT have a non-terminated RentalContract overlapping these dates.
- * - Supports optional 'brandId' filter.
- * - Returns List<Car>.
+ * - Query Cars that do NOT have a non-terminated RentalContract overlapping these dates.
+ * - Supports optional 'brand' filter.
  *
  * 2. estimateRentalCost(Long carId, int days, int hours, boolean insurance)
- * - Retrieves the Car to get 'pricePerDay' and 'pricePerHour'.
+ * - Get Car to get 'pricePerDay' and 'pricePerHour'.
  * - Calculates total cost including optional Insurance fees.
- * - Returns BigDecimal.
  *
  * 3. getDriverActiveRentals(Long driverId)
  * - Returns all RentalContracts where isTerminated is false AND endDate > current_date.
@@ -50,7 +49,6 @@ import jakarta.persistence.TypedQuery;
  * - Creates a SINGLE new RentalContract linked to the Driver and Car.
  * - Calculates total amount based on duration and insurance choice.
  * - Creates the initial Payment record (Type: INITIAL).
- * - Calls entityManager.persist(contract).
  *
  * 5. toggleCarSharing(Long contractId)
  * - Toggles the 'isSharingAgreed' flag (True <-> False).
@@ -108,8 +106,12 @@ import jakarta.persistence.TypedQuery;
 @RestController
 public class RentalService {
 
-    @PersistenceContext
-    private EntityManager em;
+    @Autowired
+    private RentalContractRepository contractRepository;
+    @Autowired
+    private CarRepository carRepository;
+    @Autowired
+    private UserRepository userRepository;
 
     private static final BigDecimal INSURANCE_DAILY_RATE = new BigDecimal("15.00");
     private static final BigDecimal OVERDUE_PENALTY_RATE = new BigDecimal("50.00");
@@ -124,30 +126,7 @@ public class RentalService {
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime start, 
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE_TIME) LocalDateTime end, 
             @RequestParam(required = false) Long brandId) {
-
-        StringBuilder queryStr = new StringBuilder(
-            "SELECT c FROM Car c WHERE c.status = :status " +
-            "AND c.carId NOT IN (" +
-            "   SELECT r.assignedCar.carId FROM RentalContract r " + 
-            "   WHERE r.isTerminated = false " +
-            "   AND ((r.startDate BETWEEN :start AND :end) OR (r.endDate BETWEEN :start AND :end))" +
-            ")"
-        );
-
-        if (brandId != null) {
-            queryStr.append(" AND c.brand.id = :brandId");
-        }
-
-        TypedQuery<Car> query = em.createQuery(queryStr.toString(), Car.class);
-        query.setParameter("status", CarStatus.AVAILABLE);
-        query.setParameter("start", start);
-        query.setParameter("end", end);
-        
-        if (brandId != null) {
-            query.setParameter("brandId", brandId);
-        }
-
-        return query.getResultList();
+        return contractRepository.findAvailableCars(start, end, Optional.of(brandId));
     }
 
     /**
@@ -161,7 +140,7 @@ public class RentalService {
             @RequestParam int hours, 
             @RequestParam boolean insurance) {
         
-        Car car = em.find(Car.class, carId);
+        Car car = carRepository.getCarById(carId);
         if (car == null) throw new IllegalArgumentException("Car not found");
 
         BigDecimal cost = car.calculateEstimate(hours, days); 
@@ -181,11 +160,7 @@ public class RentalService {
      */
     @GetMapping("/rental/driver/{id}")
     public List<RentalContract> getDriverActiveRentals(@PathVariable("id") Long driverId) {
-        return em.createQuery(
-            "SELECT r FROM RentalContract r WHERE r.driver.userId = :uid AND r.isTerminated = false AND r.endDate > CURRENT_TIMESTAMP", 
-            RentalContract.class)
-            .setParameter("uid", driverId)
-            .getResultList();
+        return contractRepository.getDriverActiveRentals(driverId);
     }
 
     /**
@@ -209,8 +184,8 @@ public class RentalService {
             throw new IllegalStateException("Car is not available for selected dates.");
         }
 
-        Driver driver = em.find(Driver.class, driverId);
-        Car car = em.find(Car.class, carId);
+        Driver driver = userRepository.getUserById(driverId).getDriverProfile();
+        Car car = carRepository.getCarById(carId);
 
         RentalContract contract = new RentalContract();
         contract.setDriver(driver);
@@ -248,7 +223,7 @@ public class RentalService {
             contract.setTotalAmount(contract.getTotalAmount().add(insuranceCost));
         }
 
-        em.persist(contract);
+        contractRepository.createContract(contract);
         return contract;
     }
 
@@ -258,11 +233,11 @@ public class RentalService {
      */
     @PutMapping("/rental/{id}/share")
     public RentalContract toggleCarSharing(@PathVariable("id") Long contractId) {
-        RentalContract contract = em.find(RentalContract.class, contractId);
+        RentalContract contract = contractRepository.getRentalContractById(contractId);
         if (contract == null) throw new IllegalArgumentException("Contract not found");
         
         contract.setSharingAgreed(!contract.isSharingAgreed());
-        em.merge(contract);
+        contractRepository.updateContract(contract);
         return contract;
     }
 
@@ -272,7 +247,7 @@ public class RentalService {
      */
     @PutMapping("/rental/{id}/insurance")
     public RentalContract toggleInsurance(@PathVariable("id") Long contractId) {
-RentalContract contract = em.find(RentalContract.class, contractId);
+        RentalContract contract = contractRepository.getRentalContractById(contractId);
         if (contract == null || contract.isTerminated()) throw new IllegalArgumentException("Invalid Contract");
 
         boolean newState = !contract.isInsuranceEnabled();
@@ -307,7 +282,7 @@ RentalContract contract = em.find(RentalContract.class, contractId);
             }
         }
         
-        em.merge(contract);
+        contractRepository.updateContract(contract);
         return contract;
     }
 
@@ -317,7 +292,7 @@ RentalContract contract = em.find(RentalContract.class, contractId);
      */
     @PutMapping("/rental/{id}/extend")
     public RentalContract extendRental(@PathVariable("id") Long contractId, @RequestParam int hours) {
-        RentalContract contract = em.find(RentalContract.class, contractId);
+        RentalContract contract = contractRepository.getRentalContractById(contractId);
         
         // Update End Date
         contract.setEndDate(contract.getEndDate().plusHours(hours));
@@ -337,7 +312,7 @@ RentalContract contract = em.find(RentalContract.class, contractId);
         
         contract.setTotalAmount(contract.getTotalAmount().add(extensionCost));
         
-        em.merge(contract);
+        contractRepository.updateContract(contract);
         return contract;
     }
 
@@ -347,14 +322,14 @@ RentalContract contract = em.find(RentalContract.class, contractId);
      */
     @PutMapping("/rental/{id}/complete")
     public RentalContract completeCarRental(@PathVariable("id") Long contractId) {
-        RentalContract contract = em.find(RentalContract.class, contractId);
+        RentalContract contract = contractRepository.getRentalContractById(contractId);
         contract.setActualReturnDate(LocalDateTime.now());
         contract.setTerminated(true);
 
         checkOverdue(contract); // Updated logic inside
 
         contract.getAssignedCar().setStatus(CarStatus.AVAILABLE);
-        em.merge(contract);
+        contractRepository.updateContract(contract);
         return contract;
     }
 
@@ -364,7 +339,7 @@ RentalContract contract = em.find(RentalContract.class, contractId);
      */
     @PutMapping("/rental/{id}/terminate")
     public RentalContract terminate(@PathVariable("id") Long contractId) {
-        RentalContract contract = em.find(RentalContract.class, contractId);
+        RentalContract contract = contractRepository.getRentalContractById(contractId);
         
         contract.setTerminated(true);
         contract.setActualReturnDate(LocalDateTime.now());
@@ -378,11 +353,11 @@ RentalContract contract = em.find(RentalContract.class, contractId);
             }
         }
         
-        // Total Amount becomes 0 effectively (or tracks refunded history depending on business logic)
+        // Total Amount becomes 0 effectively
         contract.setTotalAmount(BigDecimal.ZERO);
 
         contract.getAssignedCar().setStatus(CarStatus.AVAILABLE);
-        em.merge(contract);
+        contractRepository.updateContract(contract);
         return contract;
     }
 
@@ -393,13 +368,8 @@ RentalContract contract = em.find(RentalContract.class, contractId);
      */
     @GetMapping("/rental/payment/unpaid/{contractId}")
     public List<Payment> getUnpaidPayments(@PathVariable("contractId") Long contractId) {
-        return em.createQuery(
-            "SELECT p FROM Payment p WHERE p.rentalContract.contractId = :cid " +
-            "AND p.status IN (:status1, :status2)", Payment.class)
-            .setParameter("cid", contractId)
-            .setParameter("status1", PaymentStatus.PENDING)
-            .setParameter("status2", PaymentStatus.FAILED)
-            .getResultList();
+        return contractRepository.getPaymentsByContractId(contractId).stream()
+        .filter(p -> p.getStatus() == PaymentStatus.PENDING || p.getStatus() == PaymentStatus.FAILED).toList();
     }
 
     /**
@@ -411,7 +381,7 @@ RentalContract contract = em.find(RentalContract.class, contractId);
      */
     @PostMapping("/rental/payment/process/{paymentId}")
     public Payment processPayment(@PathVariable("paymentId") Long paymentId) {
-        Payment payment = em.find(Payment.class, paymentId);
+        Payment payment = contractRepository.getPaymentById(paymentId);
         if (payment == null) {
             throw new IllegalArgumentException("Payment not found");
         }
@@ -426,11 +396,10 @@ RentalContract contract = em.find(RentalContract.class, contractId);
             payment.setStatus(PaymentStatus.FAILED);
         }
 
-        em.merge(payment);
-        return payment;
+        return contractRepository.updatePayment(payment);
     }
 
-    // --- Helper Methods (Internal) ---
+    // --- Helper ---
 
     private void checkOverdue(RentalContract contract) {
         LocalDateTime expected = contract.getEndDate();
